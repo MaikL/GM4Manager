@@ -100,9 +100,9 @@ GM4Manager solves a known Active Directory limitation:
 
 ## 📥 Installation
 
-Download the installer:
+Download the installer (`GM4ManagerSetup.exe`) from the latest release:
 
-👉 **[GM4ManagerSetup.exe](Output/GM4ManagerSetup.exe)**
+👉 **[GitHub Releases](https://github.com/MaikL/GM4Manager/releases/latest)**
 
 Installer built with **Inno Setup**.
 
@@ -121,12 +121,17 @@ Installer built with **Inno Setup**.
 
 ## 🧱 Project Structure
 
-- `App.xaml` — Main application entry
-- `ManagerUC.xaml` — AD group and member management
-- `ExplorerUC.xaml` — NTFS/share permission explorer
-- `Helpers/` — LDAP, AD, NTFS utilities
-- `Resources/` — Images, icons, assets
-- `Installer/` — Inno Setup configuration
+- `App.xaml(.cs)` — Application entry, dependency injection setup, splash screen
+- `Views/` — Windows and user controls (`ManagerUC`, `ExplorerUC`, dialogs)
+- `ViewModels/` — MVVM view models (CommunityToolkit.Mvvm)
+- `Services/` — Active Directory access, settings, dialogs, language
+- `Interfaces/` — Service contracts used for dependency injection
+- `Helpers/` — NTFS permission and update-check utilities
+- `Models/` — Plain data classes
+- `Converters/` — WPF value converters
+- `Assets/` — Images and icons
+- `Properties/Resources*.resx` — Localized texts (English, German)
+- `GM4Manager.iss` — Inno Setup configuration
 
 ---
 
