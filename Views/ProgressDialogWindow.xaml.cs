@@ -3,22 +3,14 @@
 namespace GM4ManagerWPF.Views
 {
     /// <summary>
-    /// Interaction logic for ProgressDialogWindow.xaml
+    /// Opened via IDialogService.ShowProgress with the main window as owner,
+    /// so it is closed automatically together with the main window.
     /// </summary>
     public partial class ProgressDialogWindow : Window
     {
         public ProgressDialogWindow()
         {
             InitializeComponent();
-            Application.Current.MainWindow.Closed += (s, e) =>
-            {
-                if (this.IsVisible)
-                {
-                    this.Close();
-                }
-            };
-
         }
     }
-
 }

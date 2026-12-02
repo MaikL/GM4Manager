@@ -1,110 +1,117 @@
-﻿
-using CommunityToolkit.Mvvm.ComponentModel;
+﻿using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using GM4ManagerWPF.Classes;
 using GM4ManagerWPF.Helpers;
 using GM4ManagerWPF.Interfaces;
 using GM4ManagerWPF.Localization;
 using GM4ManagerWPF.Properties;
-using GM4ManagerWPF.ViewModels;
-using GM4ManagerWPF.Views;
 using System.Diagnostics;
-using System.Windows;
+using System.Reflection;
 
-public partial class MainWindowViewModel : ObservableRecipient
+namespace GM4ManagerWPF.ViewModels
 {
-    private readonly UpdateHelper _updateHelper = new();
-    public static ResourceService Res => ResourceService.Instance;
-
-    [ObservableProperty]
-    private string managerName = string.Empty;
-
-    [ObservableProperty]
-    private string currentVersion = "1.1.3"; 
-
-    [ObservableProperty]
-    private int selectedTabIndex;
-
-    [ObservableProperty]
-    private ManagerUCViewModel managerUC;
-
-    [ObservableProperty]
-    private ExplorerUCViewModel? explorerUC;
-
-    [ObservableProperty]
-    private string title;
-
-    [ObservableProperty]
-    private bool isUpdateAvailable = false;
-
-    [ObservableProperty]
-    private string? latestVersionText;
-
-
-    private readonly ICursorService _cursorService;
-
-    partial void OnSelectedTabIndexChanged(int value)
+    public partial class MainWindowViewModel : ObservableObject
     {
-        _ = OnTabChangedAsync(value);
-    }
+        private const int ExplorerTabIndex = 1;
 
-    public MainWindowViewModel(ICursorService cursorService)
-    {
-        title = Resources.headerTitle.Replace("{version}", currentVersion);
-        var sw = Stopwatch.StartNew();
-        IsActive = true;
-        _cursorService = cursorService;
-        _ = CheckForUpdatesAsync();
+        private readonly IActiveDirectoryService _adService;
+        private readonly Func<ExplorerUCViewModel> _explorerFactory;
+        private readonly UpdateHelper _updateHelper = new();
 
-        managerUC = new ManagerUCViewModel(cursorService);        
-
-        managerName = "👤 " + Resources.headerManager.Replace("{manager}", ActiveDirectoryService.GetCNFromUsername());
-        sw.Stop();
-        Debug.WriteLine($"Main Window View Model took: {sw.ElapsedMilliseconds} ms");
-    }
-
-    [RelayCommand]
-    private void OpenHelp()
-    {
-        var helpUrl = "https://github.com/MaikL/GM4Manager/blob/main/README.md";
-        Process.Start(new ProcessStartInfo
+        public MainWindowViewModel(ManagerUCViewModel managerUC, Func<ExplorerUCViewModel> explorerFactory,
+            IActiveDirectoryService adService)
         {
-            FileName = helpUrl,
-            UseShellExecute = true
-        });
-    }
+            ManagerUC = managerUC;
+            _explorerFactory = explorerFactory;
+            _adService = adService;
+            Title = Resources.headerTitle.Replace("{version}", CurrentVersion);
+        }
 
-    [RelayCommand]
-    private void OpenUpdatePage()
-    {
-        if (!_updateHelper.IsCurrent && !string.IsNullOrEmpty(_updateHelper.LatestVersionUrl))
+        public static ResourceService Res => ResourceService.Instance;
+
+        /// <summary>Version from the assembly (set via &lt;Version&gt; in the .csproj).</summary>
+        public string CurrentVersion { get; } =
+            Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
+
+        public string Title { get; }
+
+        public ManagerUCViewModel ManagerUC { get; }
+
+        /// <summary>Created on first use of the Explorer tab.</summary>
+        [ObservableProperty]
+        private ExplorerUCViewModel? explorerUC;
+
+        [ObservableProperty]
+        private string managerName = string.Empty;
+
+        [ObservableProperty]
+        private int selectedTabIndex;
+
+        [ObservableProperty]
+        private bool isUpdateAvailable;
+
+        [ObservableProperty]
+        private string? latestVersionText;
+
+        /// <summary>
+        /// Loads everything the Manager tab needs. Called while the splash screen is shown.
+        /// </summary>
+        public async Task InitializeAsync(Action<string>? reportStatus = null)
         {
-            Process.Start(new ProcessStartInfo
+            _ = CheckForUpdatesAsync();
+
+            string commonName = await Task.Run(_adService.GetCurrentUserCommonName);
+            ManagerName = "👤 " + Resources.headerManager.Replace("{manager}", commonName);
+
+            await ManagerUC.InitializeAsync(reportStatus);
+        }
+
+        partial void OnSelectedTabIndexChanged(int value)
+        {
+            if (value == ExplorerTabIndex && ExplorerUC is null)
             {
-                FileName = _updateHelper.LatestVersionUrl,
-                UseShellExecute = true
-            });
+                _ = LoadExplorerAsync();
+            }
         }
-    }
-    
-    private async Task OnTabChangedAsync(int index)
-    {
-        if (index == 1 && ExplorerUC == null)
+
+        private async Task LoadExplorerAsync()
         {
-            await LoadExplorerAsync();
+            try
+            {
+                // Assigned before the await, so a second tab switch does not create another instance.
+                ExplorerUC = _explorerFactory();
+                await ExplorerUC.InitializeAsync();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error loading explorer: {ex}");
+            }
         }
-    }
 
-    public async Task CheckForUpdatesAsync()
-    {
-        await _updateHelper.CheckForUpdateAsync(CurrentVersion); 
-        IsUpdateAvailable = !_updateHelper.IsCurrent;
-        LatestVersionText = Resources.menuVersion.Replace("{LatestVersion}", _updateHelper.LatestVersion);
-    }
+        private async Task CheckForUpdatesAsync()
+        {
+            await _updateHelper.CheckForUpdateAsync(CurrentVersion);
+            IsUpdateAvailable = !_updateHelper.IsCurrent;
+            LatestVersionText = Resources.menuVersion.Replace("{LatestVersion}", _updateHelper.LatestVersion);
+        }
 
-    public async Task LoadExplorerAsync(Action<string>? reportStatus = null)
-    {
-        ExplorerUC = new ExplorerUCViewModel(_cursorService);
-        await ExplorerUC.InitializeAsync(reportStatus);
+        [RelayCommand]
+        private void OpenHelp()
+        {
+            OpenUrl("https://github.com/MaikL/GM4Manager/blob/main/README.md");
+        }
+
+        [RelayCommand]
+        private void OpenUpdatePage()
+        {
+            if (!_updateHelper.IsCurrent && !string.IsNullOrEmpty(_updateHelper.LatestVersionUrl))
+            {
+                OpenUrl(_updateHelper.LatestVersionUrl);
+            }
+        }
+
+        private static void OpenUrl(string url)
+        {
+            Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+        }
     }
 }
