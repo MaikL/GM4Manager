@@ -6,9 +6,9 @@
         xmlns:local="clr-namespace:GM4ManagerWPF"
         mc:Ignorable="d"
         Title="GM4Manager" Height="500" Width="500" 
-        WindowStartupLocation="CenterScreen" Icon="pack://application:,,,/Ressources/GM4ManagerIcon.ico" ResizeMode="NoResize">
+        WindowStartupLocation="CenterScreen" Icon="pack://application:,,,/Assets/GM4ManagerIcon.ico" ResizeMode="NoResize">
     <Window.Background>
-        <ImageBrush ImageSource="pack://application:,,,/Ressources/GM4ManagerSplash.png"/>
+        <ImageBrush ImageSource="pack://application:,,,/Assets/GM4ManagerSplash.png"/>
     </Window.Background>
     <Grid>
         <TextBlock Text="{Binding GroupLoadingStatus}" 

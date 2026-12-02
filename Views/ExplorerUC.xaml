@@ -56,10 +56,10 @@
                             <Image Width="16" Height="16">
                                 <Image.Style>
                                     <Style TargetType="Image">
-                                        <Setter Property="Source" Value="/Ressources/Icons/folder.png" />
+                                        <Setter Property="Source" Value="/Assets/Icons/folder.png" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsExpanded}" Value="True">
-                                                <Setter Property="Source" Value="/Ressources/Icons/folder_open.png" />
+                                                <Setter Property="Source" Value="/Assets/Icons/folder_open.png" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
@@ -135,7 +135,7 @@
                                 <Image Width="32" Height="32">
                                     <Image.Style>
                                         <Style TargetType="Image">
-                                            <Setter Property="Source" Value="/Ressources/Icons/readonly.png" />
+                                            <Setter Property="Source" Value="/Assets/Icons/readonly.png" />
                                             <Setter Property="ToolTip">
                                                 <Setter.Value>
                                                     <ToolTip Content="{Binding ., Converter={StaticResource PermissionTooltipConverter}}" />
@@ -143,7 +143,7 @@
                                             </Setter>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding CanModify}" Value="True">
-                                                    <Setter Property="Source" Value="/Ressources/Icons/edit.png" />
+                                                    <Setter Property="Source" Value="/Assets/Icons/edit.png" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>

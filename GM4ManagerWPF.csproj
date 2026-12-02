@@ -7,26 +7,27 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <AssemblyName>GM4Manager</AssemblyName>
-    <ApplicationIcon>Ressources\GM4ManagerIcon.ico</ApplicationIcon>
+    <!-- Single source of truth for the version shown in the title bar and used by the update check.
+         Keep AppVersion in GM4Manager.iss in sync. -->
+    <Version>1.1.3</Version>
+    <ApplicationIcon>Assets\GM4ManagerIcon.ico</ApplicationIcon>
     <PackageIcon>GM4ManagerIcon.png</PackageIcon>
     <NeutralLanguage>en-US</NeutralLanguage>
   </PropertyGroup>
 
   <ItemGroup>
-    <None Remove="GM4ManagerSplash.png" />
-    <None Remove="Ressources\folder_closed.png" />
-    <None Remove="Ressources\folder_open.png" />
-    <None Remove="Ressources\GM4ManagerIcon.png" />
-    <None Remove="Ressources\GM4ManagerSplash.png" />
-    <None Remove="Ressources\Icons\edit.png" />
-    <None Remove="Ressources\Icons\readonly.png" />
+    <None Remove="Assets\**" />
+    <None Remove="Output\**" />
   </ItemGroup>
 
   <ItemGroup>
-    <Resource Include="Ressources\Icons\edit.png" />
-    <Resource Include="Ressources\Icons\folder.png" />
-    <Resource Include="Ressources\Icons\folder_open.png" />
-    <Resource Include="Ressources\GM4ManagerIcon.ico" />
+    <Resource Include="Assets\GM4ManagerIcon.ico" />
+    <Resource Include="Assets\GM4ManagerSplash.png" />
+    <Resource Include="Assets\Icons\*.png" />
+    <Resource Include="Assets\GM4ManagerIcon.png">
+      <Pack>True</Pack>
+      <PackagePath>\</PackagePath>
+    </Resource>
   </ItemGroup>
 
   <ItemGroup>
@@ -36,16 +37,6 @@
     <PackageReference Include="Ookii.Dialogs.Wpf" Version="5.0.1" />
     <PackageReference Include="System.DirectoryServices.AccountManagement" Version="9.0.5" />
     <PackageReference Include="System.Text.Json" Version="9.0.4" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Resource Include="GM4ManagerSplash.png" />
-    <Resource Include="Ressources\GM4ManagerIcon.png">
-      <Pack>True</Pack>
-      <PackagePath>\</PackagePath>
-    </Resource>
-    <Resource Include="Ressources\GM4ManagerSplash.png" />
-    <Resource Include="Ressources\Icons\readonly.png" />
   </ItemGroup>
 
   <ItemGroup>
@@ -62,9 +53,10 @@
       <LastGenOutput>Resources.Designer.cs</LastGenOutput>
     </EmbeddedResource>
   </ItemGroup>
-<Target Name="RemoveSatelliteAssemblies" AfterTargets="ResolveAssemblyReferences">
-  <ItemGroup>
-    <ReferenceCopyLocalPaths Remove="@(ReferenceSatellitePaths)" />
-  </ItemGroup>
-</Target>
+
+  <Target Name="RemoveSatelliteAssemblies" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Remove="@(ReferenceSatellitePaths)" />
+    </ItemGroup>
+  </Target>
 </Project>
