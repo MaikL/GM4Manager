@@ -9,7 +9,7 @@
     <AssemblyName>GM4Manager</AssemblyName>
     <!-- Single source of truth for the version shown in the title bar and used by the update check.
          Keep AppVersion in GM4Manager.iss in sync. -->
-    <Version>1.1.3</Version>
+    <Version>1.1.4</Version>
     <ApplicationIcon>Assets\GM4ManagerIcon.ico</ApplicationIcon>
     <PackageIcon>GM4ManagerIcon.png</PackageIcon>
     <NeutralLanguage>en-US</NeutralLanguage>
