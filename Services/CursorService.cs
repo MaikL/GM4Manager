@@ -1,6 +1,6 @@
 ﻿using GM4ManagerWPF.Interfaces;
 
-namespace GM4ManagerWPF.Classes
+namespace GM4ManagerWPF.Services
 {
     public class CursorService: ICursorService
     {

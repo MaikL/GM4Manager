@@ -1,23 +1,15 @@
-﻿using GM4ManagerWPF.Models;
-using GM4ManagerWPF.ViewModels;
-using ModernWpf;
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Windows;
-using System.Windows.Controls;
+﻿using System.Windows.Controls;
 
 namespace GM4ManagerWPF.Views
 {
     /// <summary>
-    /// Interaction logic for ExplorerUC.xaml
+    /// The DataContext (ExplorerUCViewModel) is set by the DataTemplate in MainWindow.xaml.
     /// </summary>
     public partial class ExplorerUC : UserControl
     {
-        public ExplorerUC(ExplorerUCViewModel viewModel)
+        public ExplorerUC()
         {
             InitializeComponent();
-            this.DataContext = viewModel;
-            Debug.WriteLine($"[ExplorerUC] DataContext gesetzt: {this.DataContext?.GetType().Name}");
-        }      
+        }
     }
 }

@@ -1,4 +1,4 @@
-﻿namespace GM4ManagerWPF.Classes
+﻿namespace GM4ManagerWPF.Services
 {
     public class AppSettings
     {

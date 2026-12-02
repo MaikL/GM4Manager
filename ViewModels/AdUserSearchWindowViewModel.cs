@@ -1,47 +1,71 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
-using GM4ManagerWPF.Classes;
+using CommunityToolkit.Mvvm.Input;
+using GM4ManagerWPF.Interfaces;
 using GM4ManagerWPF.Localization;
 using GM4ManagerWPF.Models;
+using GM4ManagerWPF.Properties;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 
 namespace GM4ManagerWPF.ViewModels
 {
     public partial class AdUserSearchWindowViewModel : ObservableObject
     {
+        private readonly IActiveDirectoryService _adService;
+        private readonly IDialogService _dialogService;
+        private readonly ICursorService _cursorService;
+
+        public AdUserSearchWindowViewModel(IActiveDirectoryService adService, IDialogService dialogService,
+            ICursorService cursorService, bool enableAdminOption)
+        {
+            _adService = adService;
+            _dialogService = dialogService;
+            _cursorService = cursorService;
+            IsAdminOptionEnabled = enableAdminOption;
+        }
+
         public static ResourceService Res => ResourceService.Instance;
+
+        public bool IsAdminOptionEnabled { get; }
+
+        public ObservableCollection<LdapSearchResult> SearchResults { get; } = [];
 
         [ObservableProperty]
         private string searchTerm = string.Empty;
+
         [ObservableProperty]
-        private bool isAdminOptionEnabled;
+        private LdapSearchResult? selectedResult;
 
-        public ObservableCollection<LdapSearchResult> SearchResults { get; } = new();
+        /// <summary>Add the account and also grant it the right to manage the group members.</summary>
+        [ObservableProperty]
+        private bool asAdmin;
 
-        public AdUserSearchWindowViewModel()
+        [RelayCommand]
+        private void Search()
         {
-        }
-        public AdUserSearchWindowViewModel(bool enableAdminOption)
-        {
-            IsAdminOptionEnabled = enableAdminOption;
-        }
-        partial void OnSearchTermChanged(string value)
-        {
-            SearchUsers();
-        }
-
-        private void SearchUsers()
-        {
-            SearchResults.Clear();
-
-            if (string.IsNullOrWhiteSpace(SearchTerm))
+            string term = SearchTerm.Trim();
+            if (term.Length == 0)
             {
                 return;
             }
 
-            var results = ActiveDirectoryService.SearchUsers(SearchTerm);
-            foreach (var result in results)
+            _cursorService.SetBusyCursor();
+            try
             {
-                SearchResults.Add(result);
+                SearchResults.Clear();
+                foreach (var result in _adService.Search(term))
+                {
+                    SearchResults.Add(result);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"AD search for '{term}' failed: {ex}");
+                _dialogService.ShowError($"{Resources.txtErrorOnLoad}: {ex.Message}");
+            }
+            finally
+            {
+                _cursorService.ResetCursor();
             }
         }
     }

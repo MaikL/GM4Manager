@@ -1,375 +1,163 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using GM4ManagerWPF.Classes;
 using GM4ManagerWPF.Helpers;
 using GM4ManagerWPF.Interfaces;
 using GM4ManagerWPF.Localization;
 using GM4ManagerWPF.Models;
 using GM4ManagerWPF.Properties;
-using GM4ManagerWPF.Views;
-using Ookii.Dialogs.Wpf;
+using GM4ManagerWPF.Services;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Security.AccessControl;
 using System.Security.Principal;
-using System.Windows;
 
 namespace GM4ManagerWPF.ViewModels
 {
     public partial class ExplorerUCViewModel : ObservableObject
     {
+        private readonly ICursorService _cursorService;
+        private readonly IDialogService _dialogService;
+        private readonly IActiveDirectoryService _adService;
+
+        public ExplorerUCViewModel(ICursorService cursorService, IDialogService dialogService, IActiveDirectoryService adService)
+        {
+            _cursorService = cursorService;
+            _dialogService = dialogService;
+            _adService = adService;
+            selectedPath = AppSettingsManager.Settings.StartShare;
+        }
+
         public static ResourceService Res => ResourceService.Instance;
 
-        [ObservableProperty]
-        [NotifyCanExecuteChangedFor(nameof(DisableInheritanceCommand))]
-        [NotifyCanExecuteChangedFor(nameof(EnableInheritanceRecursivlyCommand))]
-        [NotifyCanExecuteChangedFor(nameof(SetReadAccessCommand))]
-        [NotifyCanExecuteChangedFor(nameof(SetModifyAccessCommand))]
-        private bool isInheritedFromParent;
-
-
-        [ObservableProperty]
-        [NotifyCanExecuteChangedFor(nameof(AddSelectedMemberCommand))]
-        [NotifyCanExecuteChangedFor(nameof(RemoveSelectedMemberCommand))]
-        [NotifyCanExecuteChangedFor(nameof(DisableInheritanceCommand))]
-        [NotifyCanExecuteChangedFor(nameof(EnableInheritanceRecursivlyCommand))]
-        [NotifyCanExecuteChangedFor(nameof(SetReadAccessCommand))]
-        [NotifyCanExecuteChangedFor(nameof(SetModifyAccessCommand))]
-        private bool canEditPermissions;
-
-        [ObservableProperty]
-        private string selectedPath;
-
-        [ObservableProperty]
-        private bool disableInheritanceForNewFolder;
+        public ObservableCollection<DirectoryNodeViewModel> RootItems { get; } = [];
 
         public ObservableCollection<PermissionInfo> CurrentPermissions { get; } = [];
 
         [ObservableProperty]
-        public string? selectedFolderPath;
-
-        [ObservableProperty]
-        private string? headerMember;
-        [ObservableProperty]
-        private string? headerModify;
-        [ObservableProperty]
-        private string? headerReadAndExecute;
-        [ObservableProperty]
-        private bool isLoadingPermissions;        
-
-        [ObservableProperty]
-        private string? newFolderName;
-        partial void OnNewFolderNameChanged(string? value)
-        {
-            OnPropertyChanged(nameof(CanCreateFolder));
-        }
+        [NotifyCanExecuteChangedFor(nameof(AddSelectedMemberCommand))]
+        [NotifyCanExecuteChangedFor(nameof(DisableInheritanceCommand))]
+        [NotifyCanExecuteChangedFor(nameof(EnableInheritanceRecursivelyCommand))]
+        [NotifyCanExecuteChangedFor(nameof(SetReadAccessCommand))]
+        [NotifyCanExecuteChangedFor(nameof(SetModifyAccessCommand))]
+        private bool isInheritedFromParent;
 
         [ObservableProperty]
         [NotifyCanExecuteChangedFor(nameof(AddSelectedMemberCommand))]
         [NotifyCanExecuteChangedFor(nameof(RemoveSelectedMemberCommand))]
         [NotifyCanExecuteChangedFor(nameof(DisableInheritanceCommand))]
-        [NotifyCanExecuteChangedFor(nameof(EnableInheritanceRecursivlyCommand))]
+        [NotifyCanExecuteChangedFor(nameof(EnableInheritanceRecursivelyCommand))]
         [NotifyCanExecuteChangedFor(nameof(SetReadAccessCommand))]
         [NotifyCanExecuteChangedFor(nameof(SetModifyAccessCommand))]
+        private bool canEditPermissions;
+
+        /// <summary>Root folder of the tree (the selected network share).</summary>
+        [ObservableProperty]
+        private string selectedPath;
+
+        /// <summary>Folder whose permissions are currently shown.</summary>
+        [ObservableProperty]
+        private string? selectedFolderPath;
+
+        [ObservableProperty]
+        private bool disableInheritanceForNewFolder;
+
+        [ObservableProperty]
+        private bool isLoadingPermissions;
+
+        [ObservableProperty]
+        [NotifyCanExecuteChangedFor(nameof(CreateNewFolderCommand))]
+        private string? newFolderName;
+
+        [ObservableProperty]
+        [NotifyCanExecuteChangedFor(nameof(AddSelectedMemberCommand))]
+        [NotifyCanExecuteChangedFor(nameof(RemoveSelectedMemberCommand))]
+        [NotifyCanExecuteChangedFor(nameof(DisableInheritanceCommand))]
+        [NotifyCanExecuteChangedFor(nameof(EnableInheritanceRecursivelyCommand))]
+        [NotifyCanExecuteChangedFor(nameof(SetReadAccessCommand))]
+        [NotifyCanExecuteChangedFor(nameof(SetModifyAccessCommand))]
+        [NotifyCanExecuteChangedFor(nameof(CreateNewFolderCommand))]
         private DirectoryNodeViewModel? selectedNode;
 
-        private readonly ICursorService _cursorService;
-        public ExplorerUCViewModel(ICursorService cursorService)
-        {            
-            _cursorService = cursorService ?? throw new ArgumentNullException(nameof(cursorService));
-            selectedPath = AppSettingsManager.Settings.StartShare;
-            UpdateLocalizedHeaders();
+        [ObservableProperty]
+        [NotifyCanExecuteChangedFor(nameof(RemoveSelectedMemberCommand))]
+        [NotifyCanExecuteChangedFor(nameof(SetReadAccessCommand))]
+        [NotifyCanExecuteChangedFor(nameof(SetModifyAccessCommand))]
+        [NotifyCanExecuteChangedFor(nameof(ShowGroupMembersCommand))]
+        private PermissionInfo? selectedPermission;
 
-            Task.Run(() => LoadRootDirectoriesAsync());
+        /// <summary>
+        /// Loads the root folder of the tree.
+        /// </summary>
+        public async Task InitializeAsync()
+        {
+            string rootPath = SelectedPath;
+            RootItems.Clear();
 
-            ResourceService.Instance.PropertyChanged += (_, __) => UpdateLocalizedHeaders();
+            // Directory.Exists on an unreachable network share can block for several seconds.
+            bool exists = !string.IsNullOrWhiteSpace(rootPath) && await Task.Run(() => Directory.Exists(rootPath));
+            if (!exists || rootPath != SelectedPath)
+            {
+                return;
+            }
 
-            Debug.WriteLine($"ExplorerUCViewModel {selectedPath}");           
+            var rootNode = new DirectoryNodeViewModel(rootPath, node => SelectedNode = node);
+            RootItems.Add(rootNode);
+            rootNode.IsExpanded = true;
         }
 
-        private bool CanDisableInheritance() => IsInheritedFromParent && CanEditPermissions;
-        private bool CanEnableInheritance() => !IsInheritedFromParent && CanEditPermissions;
         partial void OnSelectedNodeChanged(DirectoryNodeViewModel? value)
         {
-            if (value == null || value.FullPath == SelectedFolderPath || !Directory.Exists(value.FullPath))
+            if (value is null || !Directory.Exists(value.FullPath))
             {
                 return;
             }
 
             Debug.WriteLine($"SelectedNode changed: {value.FullPath}");
-            LoadPermissions(value.FullPath); 
-            CanEditPermissions = UserCanEditPermissions(value.FullPath);
-        }
-        
-        [RelayCommand(CanExecute = nameof(CanDisableInheritance))]
-        private void DisableInheritance()
-        {
-            if (SelectedNode == null || string.IsNullOrWhiteSpace(SelectedNode.FullPath) || !CanEditPermissions)
-            {
-                return;
-            }
-
-            var progressDialog = new ProgressDialogViewModel(Resources.txtDisableInheritance);
-            var progressWindow = new ProgressDialogWindow { DataContext = progressDialog };
-
-            _cursorService.SetBusyCursor();
-
-            try
-            {
-                ApplyExplicitPermissionsOnlyToRoot(SelectedNode.FullPath, progressDialog);
-                IsInheritedFromParent = false;
-                CanEditPermissions = !CanEditPermissions;
-                CanEditPermissions = UserCanEditPermissions(SelectedNode.FullPath);
-
-                LoadPermissions(SelectedNode.FullPath);                
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($": {ex.Message}", "Fehler", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                _cursorService.ResetCursor();
-            }
-        }
-
-        private void ApplyExplicitPermissionsOnlyToRoot(string path, ProgressDialogViewModel progress)
-        {
-            try
-            {
-                progress.CurrentPath = path;
-                progress.ReportProgress(1, 1);
-
-                var dirInfo = new DirectoryInfo(path);
-                var security = dirInfo.GetAccessControl();
-
-                // Disable inheritance and copy existing rules
-                security.SetAccessRuleProtection(true, true);
-                dirInfo.SetAccessControl(security);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"Error setting permissions on {path}: {ex.Message}");
-            }
-        }
-
-        [RelayCommand(CanExecute = nameof(CanEnableInheritance))]
-        private async Task EnableInheritanceRecursivly()
-        {
-            if (SelectedNode == null || string.IsNullOrWhiteSpace(SelectedNode.FullPath))
-            {
-                return;
-            }
-
-            var progressDialog = new ProgressDialogViewModel(Resources.btnEnableInheritance);
-            var progressWindow = new ProgressDialogWindow { DataContext = progressDialog };
-            progressWindow.Show();
-            _cursorService.SetBusyCursor();
-
-            try
-            {
-                await Task.Run(() =>
-                {
-                    EnableInheritanceRecurse(SelectedNode.FullPath, progressDialog);
-                });
-
-                IsInheritedFromParent = true;
-                LoadPermissions(SelectedNode.FullPath);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Error enabling inheritance: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                _cursorService.ResetCursor();
-                progressWindow.Close();
-                CanEditPermissions = !CanEditPermissions;
-                CanEditPermissions = UserCanEditPermissions(SelectedNode.FullPath);
-            }
-        }
-
-        private void EnableInheritanceRecurse(string path, ProgressDialogViewModel progress)
-        {
-            var dirs = Directory.GetDirectories(path, "*", SearchOption.AllDirectories);
-            var files = Directory.GetFiles(path, "*", SearchOption.AllDirectories);
-
-            var allPaths = dirs.Concat(files).Prepend(path).ToList();
-            int total = allPaths.Count;
-            int current = 0;
-
-            /**
-                // TODO: perhaps offer to remove explicit rules => time consuming
-                var rules = security.GetAccessRules(true, false, typeof(NTAccount));
-                foreach (FileSystemAccessRule rule in rules)
-                {
-                    security.RemoveAccessRule(rule);
-                }
-             */
-
-            foreach (var item in allPaths)
-            {
-                try
-                {
-                    FileSystemSecurity security;
-
-                    if (Directory.Exists(item))
-                    {
-                        var dirInfo = new DirectoryInfo(item);
-                        security = dirInfo.GetAccessControl();
-                        security.SetAccessRuleProtection(false, false); // enable inheritance, remove explicit
-                        dirInfo.SetAccessControl((DirectorySecurity)security);
-                    }
-                    else if (File.Exists(item))
-                    {
-                        var fileInfo = new FileInfo(item);
-                        security = fileInfo.GetAccessControl();
-                        security.SetAccessRuleProtection(false, false); // enable inheritance, remove explicit
-                        fileInfo.SetAccessControl((FileSecurity)security);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"Error enabling inheritance on {item}: {ex.Message}");
-                }
-
-                current++;
-                if (current % 5 == 0)
-                {
-                    progress.CurrentPath = item;
-                }
-
-                progress.CurrentPath = item;
-                progress.ReportProgress(current, total);
-            }
-            CanEditPermissions = UserCanEditPermissions(path);
-        }
-
-        public ObservableCollection<DirectoryNodeViewModel> RootItems { get; } = [];
-                       
-        public bool CanCreateFolder =>
-            !string.IsNullOrWhiteSpace(NewFolderName) && SelectedPath != null;
-
-        public List<string> CurrentUserGroups { get; private set; } = [];
-
-        public bool CanShowMembers => SelectedPermission != null;
-
-        [RelayCommand]
-        public void ShowGroupMembers()
-        {
-            try
-            {
-                _cursorService.SetBusyCursor();
-
-                if (SelectedPermission == null || string.IsNullOrWhiteSpace(SelectedFolderPath))
-                {
-                    MessageBox.Show(Resources.msgSelectPermissionFirst, Resources.msgHeaderError, MessageBoxButton.OK, MessageBoxImage.Error);
-                    return;
-                }
-                Debug.WriteLine($"ShowGroupMembers called for: {SelectedPermission.IdentityReference}");
-                var showGroupMembersView = new ShowGroupMembers
-                {
-                    DataContext = new ShowGroupMembersViewModel(SelectedPermission)
-                };
-
-                bool? result = showGroupMembersView.ShowDialog();
-            }
-            finally
-            {
-                _cursorService.ResetCursor();
-            }
+            LoadPermissions(value.FullPath);
         }
 
         /// <summary>
-        /// Initializes the ViewModel by loading the current user's group memberships.
+        /// Loads the NTFS permissions of the folder and whether the current user may change them.
         /// </summary>
-        public async Task InitializeAsync(Action<string>? reportStatus = null)
-        {
-            try
-            {
-                _cursorService.SetBusyCursor();
-                reportStatus?.Invoke(Resources.loadingPermissions);
-                CurrentUserGroups = await ActiveDirectoryService.GetUserGroupsForCurrentUserAsync(reportStatus);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine("Failed to initialize ExplorerUCViewModel: " + ex.Message);
-            }
-            finally
-            {
-                _cursorService.ResetCursor();
-            }
-
-        }
-        /// <summary>
-        /// Loads NTFS permissions for a given folder path and updates the UI.
-        /// </summary>        
-        public void LoadPermissions(string folderPath, Action<string>? reportStatus = null)
+        private void LoadPermissions(string folderPath)
         {
             SelectedFolderPath = folderPath;
             IsLoadingPermissions = true;
-            string currentDomain = ActiveDirectoryService.GetNetbiosDomain();
+            _cursorService.SetBusyCursor();
 
             try
             {
-                _cursorService.SetBusyCursor();
+                DirectorySecurity acl = new DirectoryInfo(folderPath).GetAccessControl();
+                IsInheritedFromParent = !acl.AreAccessRulesProtected;
+                CanEditPermissions = NtfsPermissionHelper.CurrentUserCanChangePermissions(folderPath);
 
-                // make sure, that CurrentUserGroups is loaded
-                if (CurrentUserGroups == null || CurrentUserGroups.Count == 0)
-                {
-                    reportStatus?.Invoke(Resources.loadingPermissions);
-                    CurrentUserGroups = ActiveDirectoryService.GetUserGroupsForCurrentUserAsync(reportStatus).Result;
-                }
+                string domainPrefix = _adService.NetbiosDomain + "\\";
+                CurrentPermissions.Clear();
 
-                var dirInfo = new DirectoryInfo(folderPath);
-                DirectorySecurity acl = dirInfo.GetAccessControl();
-                bool isProtected = acl.AreAccessRulesProtected;
-
-                IsInheritedFromParent = !IsInheritedFromParent; // flip
-                IsInheritedFromParent = !isProtected;           // set actual value
-
-                var accessRules = acl.GetAccessRules(true, true, typeof(NTAccount));
-                var list = new List<PermissionInfo>();
-
-                foreach (FileSystemAccessRule rule in accessRules)
+                foreach (FileSystemAccessRule rule in acl.GetAccessRules(true, true, typeof(NTAccount)))
                 {
                     string identity = rule.IdentityReference.Value;
-                    Debug.WriteLine($"Processing identity in LoadPermissions: {identity}");
-
-                    if (identity.StartsWith(currentDomain + "\\", StringComparison.OrdinalIgnoreCase))
+                    if (!identity.StartsWith(domainPrefix, StringComparison.OrdinalIgnoreCase))
                     {
-                        string displayName = identity.Split('\\').Last();
-                        list.Add(new PermissionInfo
-                        {
-                            IdentityReference = displayName,
-                            CanModify = rule.FileSystemRights.HasFlag(FileSystemRights.Modify),
-                            CanReadExecute = rule.FileSystemRights.HasFlag(FileSystemRights.ReadAndExecute),
-                            Rights = rule.FileSystemRights,
-                        });
+                        continue;
                     }
-                }
 
-                CurrentPermissions.Clear();
-                foreach (var item in list)
-                {
-                    CurrentPermissions.Add(item);
+                    CurrentPermissions.Add(new PermissionInfo
+                    {
+                        IdentityReference = identity[domainPrefix.Length..],
+                        CanModify = rule.FileSystemRights.HasFlag(FileSystemRights.Modify),
+                        CanReadExecute = rule.FileSystemRights.HasFlag(FileSystemRights.ReadAndExecute),
+                        Rights = rule.FileSystemRights,
+                    });
                 }
             }
             catch (Exception ex)
             {
-                Debug.WriteLine("Failed to load permissions: " + ex.Message);
-                string message = Resources.msgFailedToLoadPermissions.Replace("{message}", ex.Message);
-                MessageBox.Show(message, Resources.msgHeaderError, MessageBoxButton.OK, MessageBoxImage.Error);
-
-                var emptyItem = new PermissionInfo
-                {
-                    IdentityReference = Resources.msgFailedToLoadPermissions,
-                    CanModify = false,
-                    CanReadExecute = false,
-                    Rights = FileSystemRights.Read
-                };
-                CurrentPermissions.Add(emptyItem);
+                Debug.WriteLine("Failed to load permissions: " + ex);
+                CurrentPermissions.Clear();
+                CanEditPermissions = false;
+                _dialogService.ShowError(Resources.msgFailedToLoadPermissions.Replace("{message}", ex.Message));
             }
             finally
             {
@@ -378,326 +166,301 @@ namespace GM4ManagerWPF.ViewModels
             }
         }
 
-        /// <summary>
-        /// Opens a folder browser dialog and sets the selected path.
-        /// Also triggers loading of root directories.
-        /// </summary>
-        [RelayCommand]
-        private void OpenFolderDialog()
+        private void ReloadPermissions()
         {
-            var dialog = new VistaFolderBrowserDialog
+            if (!string.IsNullOrWhiteSpace(SelectedFolderPath))
             {
-                Description = Resources.txtPleaseSelectNetworkDirectory,
-                UseDescriptionForTitle = true,
-                ShowNewFolderButton = false,
-                SelectedPath = SelectedPath
-            };
-            Debug.WriteLine($"Selected path: {dialog.SelectedPath}");
-            bool? result = dialog.ShowDialog();
-
-            if (result == true)
-            {
-                SelectedPath = dialog.SelectedPath;
-                AppSettingsManager.Settings.StartShare = SelectedPath;
-                Debug.WriteLine($"Selected path: {SelectedPath}");
-                AppSettingsManager.Save(); // Save the selected path to settings
-                // Clearing RootItems for new loading
-                RootItems.Clear();
-
-                Task.Run(() => LoadRootDirectoriesAsync());
+                LoadPermissions(SelectedFolderPath);
             }
         }
 
-        [RelayCommand(CanExecute = nameof(CanRemoveMember))]
-        private void RemoveSelectedMember(object? parameter)
+        /// <summary>
+        /// Lets the user pick a different network share as root of the tree.
+        /// </summary>
+        [RelayCommand]
+        private async Task OpenFolderDialog()
         {
-            if (SelectedPermission == null || string.IsNullOrWhiteSpace(SelectedFolderPath))
+            string? path = _dialogService.ShowFolderPicker(Resources.txtPleaseSelectNetworkDirectory, SelectedPath);
+            if (path is null)
             {
                 return;
             }
 
-            NtfsPermissionHelper.RemovePermission(SelectedFolderPath, SelectedPermission.IdentityReference);
-            CurrentPermissions.Remove(SelectedPermission);
+            SelectedPath = path;
+            AppSettingsManager.Settings.StartShare = path;
+            AppSettingsManager.Save();
+
+            await InitializeAsync();
         }
 
-        [ObservableProperty]
-        [NotifyCanExecuteChangedFor(nameof(RemoveSelectedMemberCommand))]
-        [NotifyCanExecuteChangedFor(nameof(SetReadAccessCommand))]
-        [NotifyCanExecuteChangedFor(nameof(SetModifyAccessCommand))]
-        private PermissionInfo? selectedPermission;
+        private bool CanDisableInheritance() => SelectedNode is not null && IsInheritedFromParent && CanEditPermissions;
 
-        /// <summary>
-        /// Loads the root directory node and adds it to the UI tree.
-        /// </summary>
-        private async Task LoadRootDirectoriesAsync()
+        [RelayCommand(CanExecute = nameof(CanDisableInheritance))]
+        private void DisableInheritance()
         {
-            string rootPath = SelectedPath;
-            if (string.IsNullOrWhiteSpace(rootPath) || !Directory.Exists(rootPath))
+            if (SelectedNode is not { } node)
             {
                 return;
             }
 
-            await Task.Delay(10);
-            var rootNode = new DirectoryNodeViewModel(rootPath, this)
-            {
-                IsExpanded = true
-            };
-
-            App.Current.Dispatcher.Invoke(() =>
-            {
-                RootItems.Clear(); // <<< important, so only one root node is present
-                RootItems.Add(rootNode);
-            });
-        }
-
-        /// <summary>
-        /// Updates the column headers based on the current localization.
-        /// </summary>
-        private void UpdateLocalizedHeaders()
-        {
-            HeaderMember = ResourceService.Instance["colMember"];
-            HeaderModify = ResourceService.Instance["colModify"];
-            HeaderReadAndExecute = ResourceService.Instance["colReadAndExecute"];
-        }
-        /// <summary>
-        /// Creates a new folder in the selected path.
-        /// Optionally disables inheritance of NTFS permissions.
-        /// </summary>
-        [RelayCommand]
-        private void CreateNewFolder()
-        {
+            _cursorService.SetBusyCursor();
             try
             {
-                if (SelectedNode == null)
-                {
-                    MessageBox.Show(Resources.msgNoFolderSelected, Resources.msgHeaderError, MessageBoxButton.OK, MessageBoxImage.Error);
-                    return;
-                }
-
-                string fullPath = SelectedNode.FullPath;
-                string parentPath = fullPath;
-                string newPath = Path.Combine(parentPath, NewFolderName ?? string.Empty);
-                Debug.WriteLine($"Creating new folder at: {newPath}");
-
-                if (Directory.Exists(newPath))
-                {
-                    MessageBox.Show(Resources.msgFolderAlreadyExists, Resources.msgHeaderWarning, MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
-                }
-
-                Directory.CreateDirectory(newPath);
-
-                if (DisableInheritanceForNewFolder)
-                {
-                    var dirInfo = new DirectoryInfo(newPath);
-                    var security = dirInfo.GetAccessControl();
-
-                    // Remove inheritance and copy rules
-                    security.SetAccessRuleProtection(true, true); // disable inheritance, copy existing rules
-
-                    dirInfo.SetAccessControl(security);
-                }
-                var message = Resources.msgFolderCreatedSuccessfully.Replace("{folder}", newPath);
-                MessageBox.Show(message, "Info", MessageBoxButton.OK, MessageBoxImage.Information);
-                // Refresh the selected node to reflect the new folder
-                Debug.WriteLine($"Refreshing node: {SelectedNode.FullPath}");
-
-
-                var parentNode = SelectedNode;
-                parentNode.Refresh();
-
-                NewFolderName = string.Empty;
+                NtfsPermissionHelper.DisableInheritance(node.FullPath);
             }
             catch (Exception ex)
             {
-                string message = Resources.msgErrorAtCreatingNewFolder.Replace("{message}", ex.Message);
-                MessageBox.Show($"{message} {ex.Message}", Resources.msgHeaderError, MessageBoxButton.OK, MessageBoxImage.Error);
+                Debug.WriteLine($"Error disabling inheritance on {node.FullPath}: {ex}");
+                _dialogService.ShowError(ex.Message);
+            }
+            finally
+            {
+                _cursorService.ResetCursor();
+            }
+
+            LoadPermissions(node.FullPath);
+        }
+
+        private bool CanEnableInheritance() => SelectedNode is not null && !IsInheritedFromParent && CanEditPermissions;
+
+        /// <summary>
+        /// Turns inheritance back on for the folder and everything below it.
+        /// </summary>
+        [RelayCommand(CanExecute = nameof(CanEnableInheritance))]
+        private async Task EnableInheritanceRecursively()
+        {
+            if (SelectedNode is not { } node)
+            {
+                return;
+            }
+
+            var progress = new ProgressDialogViewModel(Resources.btnEnableInheritance);
+            _cursorService.SetBusyCursor();
+
+            try
+            {
+                using (_dialogService.ShowProgress(progress))
+                {
+                    await Task.Run(() => EnableInheritanceRecursive(node.FullPath, progress));
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error enabling inheritance: {ex}");
+                _dialogService.ShowError(ex.Message);
+            }
+            finally
+            {
+                _cursorService.ResetCursor();
+            }
+
+            LoadPermissions(node.FullPath);
+        }
+
+        /// <summary>Runs on a background thread; only touches the progress view model.</summary>
+        private static void EnableInheritanceRecursive(string path, ProgressDialogViewModel progress)
+        {
+            // Skip subfolders the user cannot read instead of failing the whole operation.
+            var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+            var allPaths = Directory.EnumerateFileSystemEntries(path, "*", options).Prepend(path).ToList();
+
+            for (int i = 0; i < allPaths.Count; i++)
+            {
+                string item = allPaths[i];
+                try
+                {
+                    NtfsPermissionHelper.EnableInheritance(item);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Error enabling inheritance on {item}: {ex.Message}");
+                }
+
+                progress.CurrentPath = item;
+                progress.ReportProgress(i + 1, allPaths.Count);
             }
         }
 
+        private bool CanShowGroupMembers() => SelectedPermission is not null;
+
+        [RelayCommand(CanExecute = nameof(CanShowGroupMembers))]
+        private void ShowGroupMembers()
+        {
+            if (SelectedPermission is not { } permission)
+            {
+                return;
+            }
+
+            _cursorService.SetBusyCursor();
+            ShowGroupMembersViewModel viewModel;
+            try
+            {
+                viewModel = new ShowGroupMembersViewModel(
+                    permission.IdentityReference,
+                    _adService.GetGroupMembersByAccountName(permission.IdentityReference));
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error loading members of {permission.IdentityReference}: {ex}");
+                _dialogService.ShowError($"{Resources.txtErrorOnLoad}: {ex.Message}");
+                return;
+            }
+            finally
+            {
+                _cursorService.ResetCursor();
+            }
+
+            _dialogService.ShowGroupMembers(viewModel);
+        }
+
+        private bool CanAddSelectedMember() => SelectedNode is not null && !IsInheritedFromParent && CanEditPermissions;
+
         /// <summary>
-        /// Opens a separate Window to search for and add a member to the selected group.
+        /// Opens the AD search dialog and grants the selected account Modify on the folder.
         /// </summary>
-        /// <param name="parameter"></param>
         [RelayCommand(CanExecute = nameof(CanAddSelectedMember))]
         private void AddSelectedMember()
         {
-            if (SelectedNode == null)
+            if (SelectedNode is not { } node)
             {
-                MessageBox.Show(Resources.msgSelectFolderFirst, Resources.msgHeaderError, MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
 
-            // Open the Active Directory user search window
-            var adSearchWindow = new AdUserSearchWindow(false);
-            bool? result = adSearchWindow.ShowDialog();
-
-            if (result == true && !string.IsNullOrWhiteSpace(adSearchWindow.SelectedUserDn))
+            var selection = _dialogService.ShowUserSearch(enableAdminOption: false);
+            if (selection is null)
             {
-                string samAccountName = adSearchWindow.SamAccountName ?? string.Empty;
-
-                if (CurrentPermissions.Count == 0)
-                {
-                    // Initialize CurrentPermissions if it's null or empty
-                    var tempPermission = new PermissionInfo
-                    {
-                        IdentityReference = string.Empty,
-                        CanModify = false,
-                        CanReadExecute = false,
-                        Rights = FileSystemRights.Read
-                    };
-                    CurrentPermissions.Add(tempPermission);
-                }
-                // Check if the user is already in the group
-                bool alreadyInGroup = CurrentPermissions?.Any(m => m?.IdentityReference.Equals(samAccountName, StringComparison.OrdinalIgnoreCase) == true) == true;
-                Debug.WriteLine($"Adding user: {samAccountName} to group: {SelectedNode.FullPath}, already in group: {alreadyInGroup}");
-                if (!alreadyInGroup)
-                {
-                    try
-                    {
-                        //var rights = FileSystemRights.ChangePermissions | FileSystemRights.Modify | FileSystemRights.ReadAndExecute | FileSystemRights.FullControl;
-                        var rights = FileSystemRights.Modify | FileSystemRights.ReadAndExecute;
-
-                        NtfsPermissionHelper.AddPermission(SelectedNode.FullPath, samAccountName, rights, AccessControlType.Allow);
-                        var newPermission = new PermissionInfo
-                        {
-                            IdentityReference = samAccountName,
-                            CanModify = rights.HasFlag(FileSystemRights.Modify),
-                            CanReadExecute = rights.HasFlag(FileSystemRights.ReadAndExecute),
-                            Rights = rights
-                        };
-                        CurrentPermissions?.Add(newPermission);
-                    }
-                    catch (Exception ex)
-                    {
-                        string message = Resources.msgErrorAddingUser.Replace("{message}", ex.Message);
-                        MessageBox.Show(message, Resources.msgHeaderError, MessageBoxButton.OK, MessageBoxImage.Error);
-                    }
-                }
-                else
-                {
-                    MessageBox.Show(Resources.msgErrorUserAlreadyInGroup, Resources.msgHeaderSuccess, MessageBoxButton.OK, MessageBoxImage.Error);
-                }
+                return;
             }
-        }        
 
-        private bool UserCanEditPermissions(string path)
-        {
+            string samAccountName = selection.Result.SamAccountName;
+            bool alreadyPresent = CurrentPermissions.Any(p =>
+                p.IdentityReference.Equals(samAccountName, StringComparison.OrdinalIgnoreCase));
+            if (alreadyPresent)
+            {
+                _dialogService.ShowWarning(Resources.msgErrorUserAlreadyInGroup);
+                return;
+            }
+
             try
             {
-                var dirInfo = new DirectoryInfo(path);
-                var acl = dirInfo.GetAccessControl();
-                var rules = acl.GetAccessRules(true, true, typeof(NTAccount));
-
-                WindowsIdentity identity = WindowsIdentity.GetCurrent();
-                WindowsPrincipal principal = new(identity);
-
-                foreach (FileSystemAccessRule rule in rules)
-                {
-                    if (principal.IsInRole(rule.IdentityReference.Value) &&
-                        rule.AccessControlType == AccessControlType.Allow &&
-                        rule.FileSystemRights.HasFlag(FileSystemRights.ChangePermissions))
-                    {
-                        return true;
-                    }
-                }
+                NtfsPermissionHelper.AddPermission(node.FullPath, samAccountName,
+                    FileSystemRights.Modify | FileSystemRights.ReadAndExecute, AccessControlType.Allow);
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"Error checking permission: {ex.Message}");
+                Debug.WriteLine($"Error adding {samAccountName} to {node.FullPath}: {ex}");
+                _dialogService.ShowError(Resources.msgErrorAddingUser.Replace("{message}", ex.Message));
             }
-            return false;
+
+            LoadPermissions(node.FullPath);
         }
 
+        private bool CanRemoveMember() => SelectedNode is not null && SelectedPermission is not null && CanEditPermissions;
 
-        private bool CanAddSelectedMember()
+        [RelayCommand(CanExecute = nameof(CanRemoveMember))]
+        private void RemoveSelectedMember()
         {
-            Debug.WriteLine($"CanAddMember: SelectedNode: {SelectedNode?.FullPath}");
-            return SelectedNode != null && !IsInheritedFromParent && CanEditPermissions;
-        }
-
-        private bool CanRemoveMember()
-        {
-            Debug.WriteLine($"CanRemoveMember: SelectedNode: {SelectedNode?.FullPath}, {SelectedPermission?.IdentityReference} - {CanEditPermissions}");
-            return SelectedNode != null && SelectedPermission != null && CanEditPermissions;
-        }
-
-
-        /// <summary>
-        /// Sets Read & Execute permissions for the specified PermissionInfo item.
-        /// </summary>
-        [RelayCommand(CanExecute = nameof(CanChangePermission))]
-        private void SetReadAccess(PermissionInfo? item)
-        {
-            if (item == null || string.IsNullOrWhiteSpace(SelectedFolderPath))
+            if (SelectedPermission is not { } permission || string.IsNullOrWhiteSpace(SelectedFolderPath))
+            {
                 return;
+            }
+
+            try
+            {
+                NtfsPermissionHelper.RemovePermission(SelectedFolderPath, permission.IdentityReference);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error removing {permission.IdentityReference}: {ex}");
+                _dialogService.ShowError(Resources.msgUserRemoveFailed.Replace("{message}", ex.Message));
+            }
+
+            ReloadPermissions();
+        }
+
+        private bool CanChangePermission(PermissionInfo? item) =>
+            SelectedNode is not null && item is not null && !IsInheritedFromParent && CanEditPermissions;
+
+        /// <summary>Replaces the explicit rules of the account with Read &amp; Execute.</summary>
+        [RelayCommand(CanExecute = nameof(CanChangePermission))]
+        private void SetReadAccess(PermissionInfo? item) => ReplacePermission(item, FileSystemRights.ReadAndExecute);
+
+        /// <summary>Replaces the explicit rules of the account with Modify.</summary>
+        [RelayCommand(CanExecute = nameof(CanChangePermission))]
+        private void SetModifyAccess(PermissionInfo? item) => ReplacePermission(item, FileSystemRights.Modify);
+
+        private void ReplacePermission(PermissionInfo? item, FileSystemRights rights)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(SelectedFolderPath))
+            {
+                return;
+            }
 
             _cursorService.SetBusyCursor();
             try
             {
-                // remove existing explicit ACEs for this item
                 NtfsPermissionHelper.RemovePermission(SelectedFolderPath, item.IdentityReference);
-
-                // allow Read & Execute to user or group
-                NtfsPermissionHelper.AddPermission(SelectedFolderPath,
-                                                   item.IdentityReference,
-                                                   FileSystemRights.ReadAndExecute,
-                                                   AccessControlType.Allow);
-
-                // reload permissions
-                LoadPermissions(SelectedFolderPath);
+                NtfsPermissionHelper.AddPermission(SelectedFolderPath, item.IdentityReference, rights, AccessControlType.Allow);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(Resources.msgFailedToLoadPermissions, Resources.msgHeaderError, MessageBoxButton.OK, MessageBoxImage.Error);                
+                Debug.WriteLine($"Error setting {rights} for {item.IdentityReference}: {ex}");
+                _dialogService.ShowError(Resources.msgErrorAddingUser.Replace("{message}", ex.Message));
             }
             finally
             {
                 _cursorService.ResetCursor();
             }
+
+            ReloadPermissions();
         }
 
-        /// <summary>
-        /// sets Modify permissions for the specified path
-        /// </summary>
-        [RelayCommand(CanExecute = nameof(CanChangePermission))]
-        private void SetModifyAccess(PermissionInfo? item)
-        {
-            if (item == null || string.IsNullOrWhiteSpace(SelectedFolderPath))
-                return;
+        private bool CanCreateNewFolder() => SelectedNode is not null && !string.IsNullOrWhiteSpace(NewFolderName);
 
-            _cursorService.SetBusyCursor();
+        /// <summary>
+        /// Creates a subfolder in the selected folder, optionally without inheritance.
+        /// </summary>
+        [RelayCommand(CanExecute = nameof(CanCreateNewFolder))]
+        private void CreateNewFolder()
+        {
+            if (SelectedNode is not { } parentNode || string.IsNullOrWhiteSpace(NewFolderName))
+            {
+                return;
+            }
+
+            string folderName = NewFolderName.Trim();
+            // Reject "..", "\" and other characters that would create the folder somewhere else.
+            if (folderName is "." or ".." || folderName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                _dialogService.ShowError(Resources.msgErrorAtCreatingNewFolder.Replace("{message}", folderName));
+                return;
+            }
+
+            string newPath = Path.Combine(parentNode.FullPath, folderName);
+            if (Directory.Exists(newPath))
+            {
+                _dialogService.ShowWarning(Resources.msgFolderAlreadyExists);
+                return;
+            }
+
             try
             {
-                // remove existing explicit ACEs for this item
-                NtfsPermissionHelper.RemovePermission(SelectedFolderPath, item.IdentityReference);
-
-                // allow Modify to user or group
-                NtfsPermissionHelper.AddPermission(SelectedFolderPath,
-                                                   item.IdentityReference,
-                                                   FileSystemRights.Modify,
-                                                   AccessControlType.Allow);
-
-                LoadPermissions(SelectedFolderPath);
+                Directory.CreateDirectory(newPath);
+                if (DisableInheritanceForNewFolder)
+                {
+                    NtfsPermissionHelper.DisableInheritance(newPath);
+                }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(Resources.msgFailedToLoadPermissions, Resources.msgHeaderError, MessageBoxButton.OK, MessageBoxImage.Error);
+                Debug.WriteLine($"Error creating {newPath}: {ex}");
+                _dialogService.ShowError(Resources.msgErrorAtCreatingNewFolder.Replace("{message}", ex.Message));
+                return;
             }
-            finally
-            {
-                _cursorService.ResetCursor();
-            }
-        }
 
-        private bool CanChangePermission(PermissionInfo? item)
-        {
-            // only if there is a selected node, item is not null, inheritance is disabled and user can edit permissions
-            return SelectedNode != null
-                && item != null
-                && !IsInheritedFromParent
-                && CanEditPermissions;
+            _dialogService.ShowInfo(Resources.msgFolderCreatedSuccessfully.Replace("{folder}", newPath), "Info");
+            parentNode.Refresh();
+            NewFolderName = string.Empty;
         }
-
     }
-} // End of namespace
+}

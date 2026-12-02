@@ -6,9 +6,8 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
         mc:Ignorable="av" 
         x:Class="GM4ManagerWPF.MainWindow"
-        xmlns:uc="clr-namespace:GM4ManagerWPF"
         Title="{Binding Title}" Height="800" Width="1200"
-        Icon="pack://application:,,,/Ressources/GM4ManagerIcon.ico"
+        Icon="pack://application:,,,/Assets/GM4ManagerIcon.ico"
         xmlns:ui="http://schemas.modernwpf.com/2019"
         xmlns:conv="clr-namespace:GM4ManagerWPF.Converters"
         xmlns:viewmodels="clr-namespace:GM4ManagerWPF.ViewModels"    
@@ -20,6 +19,9 @@
     </Window.Style>
     <Window.Resources>
         <conv:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
+        <DataTemplate DataType="{x:Type viewmodels:ExplorerUCViewModel}">
+            <views:ExplorerUC />
+        </DataTemplate>
     </Window.Resources>
     <Window.WindowStartupLocation>CenterScreen</Window.WindowStartupLocation>
     <DockPanel>
@@ -48,15 +50,15 @@
             <MenuItem Header="{Binding ManagerName}" HorizontalAlignment="Right" FlowDirection="RightToLeft">
             </MenuItem>
         </Menu>
-        <TabControl x:Name="MainTabControl"
-            SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
-            <TabItem x:Name="ManagerUC" Header="{Binding Res[tabManager]}">
+        <TabControl SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
+            <TabItem Header="{Binding Res[tabManager]}">
                 <Grid>
                     <views:ManagerUC DataContext="{Binding ManagerUC}" />
                 </Grid>
             </TabItem>
             <TabItem Header="{Binding Res[tabExplorer]}">
-                <Grid x:Name="ExplorerContentHost" />
+                <!-- Filled on first use: MainWindowViewModel creates ExplorerUC when this tab is selected -->
+                <ContentControl Content="{Binding ExplorerUC}" />
             </TabItem>
         </TabControl>
     </DockPanel>

@@ -1,42 +1,25 @@
-﻿using GM4ManagerWPF.Models;
-using System.Collections.ObjectModel;
-using System.Windows;
-using System.Windows.Controls;
+﻿using System.Windows.Controls;
 
 namespace GM4ManagerWPF.Views
 {
-    /// <summary>
-    /// Interaction logic for Manager.xaml
-    /// </summary>
     public partial class ManagerUC : UserControl
     {
         public ManagerUC()
         {
             InitializeComponent();
 
-            // Initialize LvGroupsCollection to avoid nullability issues
-            LvGroupsCollection = [];
-
-            LvGroups.Loaded += LvGroups_Loaded;
-            LvGroups.SizeChanged += (s, e) => ApplyColumnWidths();
+            LvGroups.Loaded += (_, _) => ApplyColumnWidths();
+            LvGroups.SizeChanged += (_, _) => ApplyColumnWidths();
         }
-        public ObservableCollection<LvGroupsClass> LvGroupsCollection { get; set; }
 
-        private void LvGroups_Loaded(object sender, RoutedEventArgs e)
-        {
-            ApplyColumnWidths();
-        }
+        /// <summary>GridView has no star sizing, so the column widths follow the list width here.</summary>
         private void ApplyColumnWidths()
         {
-            if (LvGroups.View is GridView gridView)
+            if (LvGroups.View is GridView { Columns.Count: >= 2 } gridView)
             {
                 double totalWidth = LvGroups.ActualWidth;
-
-                if (gridView.Columns.Count >= 2)
-                {
-                    gridView.Columns[0].Width = totalWidth * 0.59;
-                    gridView.Columns[1].Width = totalWidth * 0.39;
-                }
+                gridView.Columns[0].Width = totalWidth * 0.59;
+                gridView.Columns[1].Width = totalWidth * 0.39;
             }
         }
     }

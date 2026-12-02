@@ -1,75 +1,106 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using GM4ManagerWPF.Classes;
-using GM4ManagerWPF.Helpers;
 using GM4ManagerWPF.Interfaces;
 using GM4ManagerWPF.Localization;
 using GM4ManagerWPF.Models;
 using GM4ManagerWPF.Properties;
-using GM4ManagerWPF.Views;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
-using System.Windows;
 
 namespace GM4ManagerWPF.ViewModels
 {
     public partial class ManagerUCViewModel : ObservableObject
     {
-        public static ResourceService Res => ResourceService.Instance;
+        private readonly IActiveDirectoryService _adService;
+        private readonly IDialogService _dialogService;
+        private readonly ICursorService _cursorService;
 
-        [ObservableProperty]
-        private ObservableCollection<LvGroupsClass> lvGroupsCollection =
-                ActiveDirectoryService.LoadManagedGroupsViaMembership([]);
-
-        public ObservableCollection<string> LvMembersCollection { get; set; } = [];
-
-        [ObservableProperty]
-        private ObservableCollection<GroupMemberDisplay> groupMembers = [];                
-
-        [ObservableProperty]
-        private LvGroupsClass? selectedGroup;
-        partial void OnSelectedGroupChanged(LvGroupsClass? value)
+        public ManagerUCViewModel(IActiveDirectoryService adService, IDialogService dialogService, ICursorService cursorService)
         {
-            UpdateGroupMembers();
-        }        
-
-        partial void OnSelectedMemberChanged(GroupMemberDisplay? value)
-        {
-            RemoveSelectedMemberCommand.NotifyCanExecuteChanged();
-            AddSelectedMemberCommand.NotifyCanExecuteChanged();
+            _adService = adService;
+            _dialogService = dialogService;
+            _cursorService = cursorService;
         }
 
-        private void UpdateGroupMembers()
+        public static ResourceService Res => ResourceService.Instance;
+
+        public ObservableCollection<AdGroup> Groups { get; } = [];
+
+        public ObservableCollection<GroupMemberDisplay> GroupMembers { get; } = [];
+
+        [ObservableProperty]
+        [NotifyCanExecuteChangedFor(nameof(AddSelectedMemberCommand))]
+        [NotifyCanExecuteChangedFor(nameof(RemoveSelectedMemberCommand))]
+        private AdGroup? selectedGroup;
+
+        [ObservableProperty]
+        [NotifyCanExecuteChangedFor(nameof(RemoveSelectedMemberCommand))]
+        private GroupMemberDisplay? selectedMember;
+
+        /// <summary>
+        /// Loads the managed groups. The LDAP queries run on a background thread.
+        /// </summary>
+        public async Task InitializeAsync(Action<string>? reportStatus = null)
         {
+            reportStatus?.Invoke(Resources.txtLoading);
+
+            IReadOnlyList<AdGroup> groups;
             try
             {
-                _cursorService.SetBusyCursor();
-                Debug.WriteLine($"Updating group members for group: {SelectedGroup?.Cn}");
-                GroupMembers.Clear();
+                groups = await Task.Run(_adService.LoadManagedGroups);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[ManagerUC] Initialization error: {ex}");
+                _dialogService.ShowError($"{Resources.txtErrorOnLoad}: {ex.Message}");
+                groups = [];
+            }
 
-                if (SelectedGroup != null)
+            Groups.Clear();
+            foreach (var group in groups)
+            {
+                Groups.Add(group);
+            }
+
+            if (Groups.Count == 0)
+            {
+                Groups.Add(new AdGroup
                 {
-                    SelectedGroup.Members?.Clear();
-                    ObservableCollection<LvGroupsClass> LvGroupsCollection = [];
-                    var filter = $"(&(objectCategory=group)(cn={SelectedGroup.Cn}))";
-                    LvGroupsCollection = ActiveDirectoryService.GetMembersForGroupFromLdap(filter, LvGroupsCollection);
-                    foreach (var group in LvGroupsCollection)
-                    {
-                        foreach (var member in group.Members)
-                        {
-                            GroupMembers?.Add(new GroupMemberDisplay
-                            {
-                                Name = $" {member.CommonName} ({member.DisplayName})",
-                                SamAccountName = member.SamAccountName,
-                                Cn = member.CommonName,
-                                Icon = member.ObjectClass == "user" ? "👤" :
-                                       member.ObjectClass == "group" ? "👥" : "❓"
-                            });
-                            Debug.WriteLine($"UpdateGroupMembers - Added member: {member.CommonName} ({member.DisplayName}) - {member.SamAccountName}");
-                        }
-                    }
-                    SelectedGroup.Members = LvGroupsCollection.SelectMany(g => g.Members).ToList();
+                    Cn = Resources.msgNoIndirectlyManagedGroupsFound,
+                    DistinguishedName = string.Empty,
+                    IsPlaceholder = true
+                });
+            }
+
+            SelectedGroup = Groups.FirstOrDefault(g => !g.IsPlaceholder);
+        }
+
+        partial void OnSelectedGroupChanged(AdGroup? value)
+        {
+            LoadGroupMembers(value);
+        }
+
+        private void LoadGroupMembers(AdGroup? group)
+        {
+            GroupMembers.Clear();
+            if (group is null || group.IsPlaceholder)
+            {
+                return;
+            }
+
+            _cursorService.SetBusyCursor();
+            try
+            {
+                group.Members = _adService.GetGroupMembers(group.DistinguishedName);
+                foreach (var member in group.Members)
+                {
+                    GroupMembers.Add(new GroupMemberDisplay(member));
                 }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error loading members of {group.Cn}: {ex}");
+                _dialogService.ShowError($"{Resources.txtErrorOnLoad}: {ex.Message}");
             }
             finally
             {
@@ -77,179 +108,92 @@ namespace GM4ManagerWPF.ViewModels
             }
         }
 
-        [ObservableProperty]
-        private GroupMemberDisplay? selectedMember;
-
-        [ObservableProperty]
-        private string? newMemberCN;
-        
-        private bool CanRemoveMember(object? parameter)
-        {
-            return SelectedGroup != null && SelectedMember != null;
-        }
-
-        [RelayCommand(CanExecute = nameof(CanRemoveMember))]
-        private void RemoveSelectedMember(object? parameter)
-        {
-            if (SelectedGroup == null || SelectedMember == null || SelectedMember.Name == null)
-            {
-                return;
-            }
-            else
-            {
-                Debug.WriteLine($"SelectedMember.SamAccountName: {SelectedMember?.SamAccountName}");                
-
-                // Find the original LdapMember object in the group based on the display name
-                var memberToRemove = SelectedGroup.Members?
-                    .FirstOrDefault(m => m.SamAccountName == SelectedMember.SamAccountName);
-                Debug.WriteLine($"Removing member: {SelectedMember.Cn} {SelectedMember.SamAccountName} ");
-                if (memberToRemove?.DistinguishedName == null)
-                {
-                    MessageBox.Show(Resources.msgErrorCouldNotFindMember, Resources.msgHeaderError, MessageBoxButton.OK, MessageBoxImage.Error);
-                    return;
-                }
-
-                // Remove the member from Active Directory
-                ActiveDirectoryService.RemoveUserFromGroup(
-                    SelectedGroup.DistinguishedName,
-                    memberToRemove.DistinguishedName,
-                    SelectedMember.Name);
-
-                // Remove from the internal group member list
-                SelectedGroup.Members?.Remove(memberToRemove);
-
-                // Remove from the UI-bound collection
-                GroupMembers.Remove(SelectedMember);
-            }
-            // Clear the selection
-            SelectedMember = null;
-        }
+        private bool CanAddMember() => SelectedGroup is { IsPlaceholder: false };
 
         /// <summary>
-        /// Opens a separate Window to search for and add a member to the selected group.
+        /// Opens the AD search dialog and adds the selected account to the selected group.
         /// </summary>
-        /// <param name="parameter"></param>
-
         [RelayCommand(CanExecute = nameof(CanAddMember))]
         private void AddSelectedMember()
         {
-            if (SelectedGroup == null)
+            if (SelectedGroup is not { } group)
             {
-                MessageBox.Show(Resources.msgSelectGroupFirst, Resources.msgHeaderError, MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
 
-            // Open the Active Directory user search window
-            var adSearchWindow = new AdUserSearchWindow(false);
-            bool? result = adSearchWindow.ShowDialog();
-
-            if (result == true && !string.IsNullOrWhiteSpace(adSearchWindow.SelectedUserDn))
+            var selection = _dialogService.ShowUserSearch(enableAdminOption: false);
+            if (selection is null)
             {
-                string dn = adSearchWindow.SelectedUserDn;
-                string cn = ActiveDirectoryService.GetNameFromCN(dn);
+                return;
+            }
 
+            var newMember = selection.Result;
+            bool alreadyInGroup = group.Members.Any(m =>
+                string.Equals(m.DistinguishedName, newMember.DistinguishedName, StringComparison.OrdinalIgnoreCase));
+            if (alreadyInGroup)
+            {
+                _dialogService.ShowWarning(Resources.msgErrorUserAlreadyInGroup);
+                return;
+            }
 
-                if (SelectedGroup.Members == null)
+            try
+            {
+                if (selection.AsAdmin)
                 {
-                    SelectedGroup.Members = [];
-                }
-                // Check if the user is already in the group
-                bool alreadyInGroup = SelectedGroup.Members.Any(m => m.DistinguishedName?.Equals(dn, StringComparison.OrdinalIgnoreCase) == true);
-
-                if (!alreadyInGroup)
-                {
-                    try
-                    {
-                        // Add the user to the group in Active Directory
-                        if (adSearchWindow.cbAsAdmin.IsChecked == true)
-                        {
-                            ActiveDirectoryService.AddUserToGroupAsAdmin(SelectedGroup.DistinguishedName, dn);
-                        }
-                        else
-                        {
-                            ActiveDirectoryService.AddUserToGroup(SelectedGroup.DistinguishedName, dn);
-                        }
-
-                        // Create a new LdapMember object
-                        var newMember = adSearchWindow.SearchResult;
-
-                        // Add to the internal group member list
-                        SelectedGroup.Members.Add(newMember);
-
-                        // Add to the UI-bound collection with icon
-                        GroupMembers?.Add(new GroupMemberDisplay
-                        {
-                            Name = cn,
-                            Icon = "👤"
-                        });
-                    }
-                    catch (Exception ex)
-                    {
-                        string message = Resources.msgErrorAddingUser.Replace("{message}", ex.Message);
-                        MessageBox.Show(message, Resources.msgHeaderError, MessageBoxButton.OK, MessageBoxImage.Error);
-                    }
+                    _adService.AddMemberToGroupWithManagePermission(group.DistinguishedName, newMember.DistinguishedName);
                 }
                 else
                 {
-                    MessageBox.Show(Resources.msgErrorUserAlreadyInGroup, Resources.msgHeaderSuccess, MessageBoxButton.OK, MessageBoxImage.Error);
+                    _adService.AddMemberToGroup(group.DistinguishedName, newMember.DistinguishedName);
                 }
-            }
-        }
-        
-
-        private bool CanAddMember()
-        {
-            return SelectedGroup != null;
-        }        
-        
-        private readonly ICursorService _cursorService;
-
-        public ManagerUCViewModel(ICursorService cursorService)
-        {
-            _cursorService = cursorService;
-        }
-        public async Task InitializeAsync(Action<string>? reportStatus = null)
-        {
-            var sw = Stopwatch.StartNew();
-            try
-            {
-                reportStatus?.Invoke("Loading Active Directory groups...");
-
-                // Load the managed groups and their members
-                await LoadManagedGroupsViaMembership();
-                reportStatus?.Invoke("Manager is ready.");
             }
             catch (Exception ex)
             {
-                reportStatus?.Invoke("Failed to load Manager data.");
-                Debug.WriteLine($"[ManagerUC] Initialization error: {ex.Message}");
+                Debug.WriteLine($"Error adding {newMember.DistinguishedName} to {group.DistinguishedName}: {ex}");
+                _dialogService.ShowError(
+                    Resources.msgErrorAddingUser.Replace("{message}", ex.Message) +
+                    Environment.NewLine + Environment.NewLine +
+                    Resources.msgAskYourAdministrator);
+                return;
             }
 
-            sw.Stop();
-            Debug.WriteLine($"Splash dauerte: {sw.ElapsedMilliseconds} ms");
+            group.Members.Add(newMember);
+            GroupMembers.Add(new GroupMemberDisplay(newMember));
+
+            if (selection.AsAdmin)
+            {
+                _dialogService.ShowInfo(Resources.msgUserAddedSucessfully.Replace("{username}", newMember.CommonName));
+            }
         }
-        private async Task LoadManagedGroupsViaMembership()
+
+        private bool CanRemoveMember() => SelectedGroup is { IsPlaceholder: false } && SelectedMember is not null;
+
+        [RelayCommand(CanExecute = nameof(CanRemoveMember))]
+        private void RemoveSelectedMember()
         {
-            var sw = Stopwatch.StartNew();
-            // Simulate async AD group loading
-            await Task.Delay(100);
-
-            var groups = ActiveDirectoryService.LoadManagedGroupsViaMembership(new ObservableCollection<LvGroupsClass>());
-
-            // Replace or update your bound collection
-            LvGroupsCollection.Clear();
-            foreach (var group in groups)
+            if (SelectedGroup is not { } group || SelectedMember is not { } selected)
             {
-                LvGroupsCollection.Add(group);
+                return;
             }
 
-            if (LvGroupsCollection.Any(g => !g.IsPlaceholder))
+            var member = selected.Member;
+            try
             {
-                SelectedGroup = LvGroupsCollection.First(g => !g.IsPlaceholder);
+                _adService.RemoveMemberFromGroup(group.DistinguishedName, member.DistinguishedName);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error removing {member.DistinguishedName} from {group.DistinguishedName}: {ex}");
+                _dialogService.ShowError(Resources.msgUserRemoveFailed.Replace("{message}", ex.Message));
+                return;
             }
 
-            sw.Stop();
-            Debug.WriteLine($"ManagerUCViewModel LoadManagedGroupsViaMembership : {sw.ElapsedMilliseconds} ms");
+            // Only update the lists once AD has accepted the change.
+            group.Members.Remove(member);
+            GroupMembers.Remove(selected);
+            SelectedMember = null;
+
+            _dialogService.ShowInfo(Resources.msgUserSucessfullyRemoved.Replace("{member}", member.CommonName));
         }
     }
 }

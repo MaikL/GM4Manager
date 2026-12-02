@@ -1,97 +1,35 @@
-﻿using GM4ManagerWPF.Classes;
-using GM4ManagerWPF.Views;
+﻿using GM4ManagerWPF.Services;
+using GM4ManagerWPF.ViewModels;
 using ModernWpf;
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Windows;
-using System.Windows.Controls;
 
 namespace GM4ManagerWPF
 {
-    /// <summary>
-    /// Interaction logic for MainWindow.xaml
-    /// </summary>
     public partial class MainWindow : Window
     {
-        private readonly MainWindowViewModel? viewModel;
         public MainWindow(MainWindowViewModel viewModel)
         {
-            this.viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
-            Debug.WriteLine("MainWindow constructor called");
-            var sw = Stopwatch.StartNew();
-
             InitializeComponent();
-            MainTabControl.SelectionChanged += MainTabControl_SelectionChanged;
-            Debug.WriteLine($"ExplorerUC geladen: {viewModel.ExplorerUC != null}");
-            Debug.WriteLine($"ExplorerContentHost.Children.Count: {ExplorerContentHost.Children.Count}");
-
-            DataContext = viewModel;            
-
-            if (AppSettingsManager.Settings.Theme == "Dark")
-            {
-                SetThemeDark(null, null);
-            }
-            else
-            {
-                SetThemeLight(null, null);
-            }
-
-            sw.Stop();
-            Debug.WriteLine($"MainWindow took: {sw.ElapsedMilliseconds} ms");
-        }
-        private async void MainTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            Debug.WriteLine($"TabIndex: {MainTabControl.SelectedIndex}");
-            Debug.WriteLine($"ExplorerUC loaded: {viewModel?.ExplorerUC != null}");
-            Debug.WriteLine($"ExplorerContentHost.Children.Count: {ExplorerContentHost.Children.Count}");
-
-            if (viewModel == null)
-            {
-                Debug.WriteLine("viewModel is null, skipping LoadExplorerAsync.");
-                return;
-            }
-
-            if (viewModel.ExplorerUC == null)
-            {
-                await viewModel.LoadExplorerAsync();
-            }
-
-            if (viewModel.ExplorerUC != null && ExplorerContentHost.Children.Count == 0)
-            {
-                var explorerView = new ExplorerUC(viewModel.ExplorerUC);
-                ExplorerContentHost.Children.Clear();
-                ExplorerContentHost.Children.Add(explorerView);
-            }
+            DataContext = viewModel;
+            ApplyTheme(AppSettingsManager.Settings.Theme);
         }
 
-        private void Window_Closing(object sender, CancelEventArgs e)
-        {
-            Application.Current.Shutdown();
-        }
+        private void SetThemeDark(object sender, RoutedEventArgs e) => ApplyTheme("Dark");
 
-        private void SetThemeDark(object? sender, RoutedEventArgs? e)
+        private void SetThemeLight(object sender, RoutedEventArgs e) => ApplyTheme("Light");
+
+        private static void ApplyTheme(string theme)
         {
-            ThemeManager.Current.ApplicationTheme = ApplicationTheme.Dark;
-            AppSettingsManager.SetTheme("Dark");
-        }
-        private void SetThemeLight(object? sender, RoutedEventArgs? e)
-        {
-            ThemeManager.Current.ApplicationTheme = ApplicationTheme.Light;
-            AppSettingsManager.SetTheme("Light");
+            ThemeManager.Current.ApplicationTheme = theme == "Dark" ? ApplicationTheme.Dark : ApplicationTheme.Light;
+            AppSettingsManager.SetTheme(theme == "Dark" ? "Dark" : "Light");
         }
 
         private void SetLanguage(object sender, RoutedEventArgs e)
         {
-            if (sender is FrameworkElement fe && fe.Tag is string languageCode)
+            if (sender is FrameworkElement { Tag: string languageCode })
             {
                 LanguageService.ChangeLanguage(languageCode);
             }
         }
-
-        private void UserControl_Loaded(object sender, RoutedEventArgs e)
-        {
-            Debug.WriteLine("DataContext: " + this.DataContext?.GetType().Name);
-        }
-
     }
 }
