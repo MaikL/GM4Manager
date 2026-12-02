@@ -27,16 +27,12 @@ namespace GM4ManagerWPF.ViewModels
         private ObservableCollection<GroupMemberDisplay> groupMembers = [];                
 
         [ObservableProperty]
+        [NotifyCanExecuteChangedFor(nameof(AddSelectedMemberCommand))]
+        [NotifyCanExecuteChangedFor(nameof(RemoveSelectedMemberCommand))]
         private LvGroupsClass? selectedGroup;
         partial void OnSelectedGroupChanged(LvGroupsClass? value)
         {
             UpdateGroupMembers();
-        }        
-
-        partial void OnSelectedMemberChanged(GroupMemberDisplay? value)
-        {
-            RemoveSelectedMemberCommand.NotifyCanExecuteChanged();
-            AddSelectedMemberCommand.NotifyCanExecuteChanged();
         }
 
         private void UpdateGroupMembers()
@@ -78,6 +74,7 @@ namespace GM4ManagerWPF.ViewModels
         }
 
         [ObservableProperty]
+        [NotifyCanExecuteChangedFor(nameof(RemoveSelectedMemberCommand))]
         private GroupMemberDisplay? selectedMember;
 
         [ObservableProperty]
@@ -146,8 +143,6 @@ namespace GM4ManagerWPF.ViewModels
             if (result == true && !string.IsNullOrWhiteSpace(adSearchWindow.SelectedUserDn))
             {
                 string dn = adSearchWindow.SelectedUserDn;
-                string cn = ActiveDirectoryService.GetNameFromCN(dn);
-
 
                 if (SelectedGroup.Members == null)
                 {
@@ -177,10 +172,12 @@ namespace GM4ManagerWPF.ViewModels
                         SelectedGroup.Members.Add(newMember);
 
                         // Add to the UI-bound collection with icon
-                        GroupMembers?.Add(new GroupMemberDisplay
+                        GroupMembers.Add(new GroupMemberDisplay
                         {
-                            Name = cn,
-                            Icon = "👤"
+                            Name = $" {newMember.CommonName} ({newMember.DisplayName})",
+                            SamAccountName = newMember.SamAccountName,
+                            Cn = newMember.CommonName,
+                            Icon = newMember.ObjectClass == "group" ? "👥" : "👤"
                         });
                     }
                     catch (Exception ex)
